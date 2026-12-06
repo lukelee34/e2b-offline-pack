@@ -18,7 +18,6 @@ jobs:
         run: |
           cd embed/compose
           docker compose pull
-          # 额外拉取默认模板构建常依赖的 ubuntu 基础镜像以防万一
           docker pull ubuntu:22.04
           docker save $(docker compose config --images) ubuntu:22.04 | gzip > e2b-images.tar.gz
           ls -lh e2b-images.tar.gz
@@ -26,11 +25,12 @@ jobs:
       - name: Fetch and pack Firecracker & Kernel artifacts
         run: |
           cd embed/compose
-          set -a && source .env && set +a
+          # 剥离 .env 中的行尾注释与多余空格生成干净的环境变量文件
+          sed -E 's/[[:space:]]+#.*$//' .env | grep -v '^[[:space:]]*$' | grep -v '^#' > .env.clean
+          set -a && source .env.clean && set +a
           mkdir -p host-root
-          # 直接运行官方 tools 镜像内的 fetch-artifacts.sh，将 5 个二进制/内核下载到临时目录
           docker run --rm \
-            --env-file .env \
+            --env-file .env.clean \
             -e HOST_ROOT=/host \
             -v "$(pwd)/host-root:/host" \
             "$E2B_TOOLS_IMAGE" \
