@@ -6,17 +6,17 @@ jobs:
   pack:
     runs-on: ubuntu-latest
     steps:
-      - name: Download compose files
-        run: |
-          mkdir -p e2b && cd e2b
-          BASE_URL="https://githubusercontent.com"
-          curl -fsSL "$BASE_URL/compose.yaml" -o compose.yaml
-          curl -fsSL "$BASE_URL/.env" -o .env
-          ls -la
+      - name: Checkout E2B runtime repository
+        uses: actions/checkout@v4
+        with:
+          repository: e2b-dev/runtime
+          ref: main
+          sparse-checkout: |
+            embed/compose
 
       - name: Pull and save all docker images
         run: |
-          cd e2b
+          cd embed/compose
           docker compose pull
           docker save $(docker compose config --images) | gzip > e2b-images.tar.gz
           ls -lh e2b-images.tar.gz
@@ -26,7 +26,7 @@ jobs:
         with:
           name: e2b-offline-bundle
           path: |
-            e2b/compose.yaml
-            e2b/.env
-            e2b/e2b-images.tar.gz
+            embed/compose/compose.yaml
+            embed/compose/.env
+            embed/compose/e2b-images.tar.gz
           retention-days: 1
