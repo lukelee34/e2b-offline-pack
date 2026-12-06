@@ -9,8 +9,10 @@ jobs:
       - name: Download compose files
         run: |
           mkdir -p e2b && cd e2b
-          curl -fsSL -O "https://githubusercontent.com"
-          curl -fsSL -O "https://githubusercontent.com"
+          BASE_URL="https://githubusercontent.com"
+          curl -fsSL "$BASE_URL/compose.yaml" -o compose.yaml
+          curl -fsSL "$BASE_URL/.env" -o .env
+          ls -la
 
       - name: Pull and save all docker images
         run: |
