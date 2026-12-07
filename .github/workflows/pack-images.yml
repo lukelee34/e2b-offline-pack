@@ -1,21 +1,30 @@
+
 name: Build & Release E2B Offline Bundle
 
 on:
-  # 每周日凌晨 03:17（北京时间）自动执行
+  # 每周日北京时间 03:17 自动执行
   schedule:
     - cron: '17 3 * * 0'
       timezone: 'Asia/Shanghai'
 
-  # 保留手动执行
+  # 保留手动触发
   workflow_dispatch:
 
+# 允许创建 GitHub Release
 permissions:
   contents: write
+
+# 避免多个打包任务同时运行
+concurrency:
+  group: e2b-offline-pack
+  cancel-in-progress: false
 
 jobs:
   pack:
     runs-on: ubuntu-latest
+
     steps:
+      # 1. Checkout E2B Runtime
       - name: Checkout E2B runtime repository
         uses: actions/checkout@v4
         with:
@@ -23,33 +32,60 @@ jobs:
           ref: main
           sparse-checkout: |
             embed/compose
+          sparse-checkout-cone-mode: true
 
+      # 2. Prepare bundle directory & metadata
       - name: Prepare bundle directory & metadata
         id: meta
         run: |
           mkdir -p bundle/wheels bundle/host-root
+
           cp embed/compose/compose.yaml bundle/
           cp embed/compose/.env bundle/
 
-          UPSTREAM_SHA=$(git -C embed/compose rev-parse --short HEAD 2>/dev/null || echo "main")
+          # 获取真正的上游 Git Commit SHA
+          UPSTREAM_SHA=$(git rev-parse --short=12 HEAD)
+
           BUILD_DATE=$(date -u +"%Y%m%d")
-          TAG_NAME="v${BUILD_DATE}-${UPSTREAM_SHA}"
+
+          # 使用 Run Number 和 Run Attempt 保证 Tag 唯一
+          TAG_NAME="v${BUILD_DATE}-${UPSTREAM_SHA}-run${GITHUB_RUN_NUMBER}-${GITHUB_RUN_ATTEMPT}"
+
           echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+          echo "upstream_sha=${UPSTREAM_SHA}" >> "$GITHUB_OUTPUT"
 
           cat <<EOF > bundle/VERSION.txt
           E2B Embed Offline Bundle
+
           Build Date (UTC): $(date -u +"%Y-%m-%d %H:%M:%S")
-          Upstream Repository: e2b-dev/runtime (main)
+          Upstream Repository: e2b-dev/runtime
+          Upstream Branch: main
           Upstream Commit: ${UPSTREAM_SHA}
+          GitHub Run Number: ${GITHUB_RUN_NUMBER}
+          GitHub Run Attempt: ${GITHUB_RUN_ATTEMPT}
           EOF
 
+          echo "================================"
+          echo "Upstream SHA: ${UPSTREAM_SHA}"
+          echo "Release Tag: ${TAG_NAME}"
+          echo "================================"
+
+      # 3. Setup Python
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      # 4. Generate universal Linux install script
       - name: Generate universal Linux install script
         run: |
           cat <<'EOF' > bundle/install.sh
           #!/usr/bin/env bash
+
           set -euo pipefail
 
           echo "=== 1. Checking host prerequisites ==="
+
           for cmd in docker iptables rsync ip mkfs.ext4; do
             if ! command -v "$cmd" >/dev/null 2>&1; then
               echo "Error: Missing required command '$cmd'. Please install it first."
@@ -62,29 +98,56 @@ jobs:
           fi
 
           echo "=== 2. Loading Docker images ==="
+
           docker load -i e2b-images.tar.gz
 
           echo "=== 3. Extracting Firecracker & Kernel artifacts to / ==="
+
           sudo tar -xzf fc-host-files.tar.gz -C /
 
           echo "=== Done! ==="
+
           echo "Next step: Run 'docker compose up -d --wait' in this directory to start E2B."
+
           EOF
+
           chmod +x bundle/install.sh
 
+      # 5. Pull and save all Docker images
       - name: Pull and save all docker images
         run: |
           cd embed/compose
+
+          echo "=== Pulling E2B Docker images ==="
+
           docker compose pull
+
           docker pull ubuntu:22.04
-          docker save $(docker compose config --images) ubuntu:22.04 | gzip > ../../bundle/e2b-images.tar.gz
+
+          echo "=== Saving Docker images ==="
+
+          docker save $(docker compose config --images) ubuntu:22.04 \
+            | gzip > ../../bundle/e2b-images.tar.gz
+
           ls -lh ../../bundle/e2b-images.tar.gz
 
+      # 6. Fetch Firecracker, Kernel & generate orchestrator.sha256
       - name: Fetch Firecracker, Kernel & generate orchestrator.sha256
         run: |
           cd embed/compose
-          sed -E 's/[[:space:]]+#.*$//' .env | grep -v '^[[:space:]]*$' | grep -v '^#' > .env.clean
-          set -a && source .env.clean && set +a
+
+          echo "=== Preparing environment ==="
+
+          sed -E 's/[[:space:]]+#.*$//' .env \
+            | grep -v '^[[:space:]]*$' \
+            | grep -v '^#' > .env.clean
+
+          set -a
+          source .env.clean
+          set +a
+
+          echo "=== Fetching Firecracker & Kernel artifacts ==="
+
           docker run --rm \
             --env-file .env.clean \
             -e HOST_ROOT=/host \
@@ -92,28 +155,57 @@ jobs:
             "$E2B_TOOLS_IMAGE" \
             /bin/bash /opt/e2b/scripts/fetch-artifacts.sh
 
-          ORCH_BIN=$(sudo find ../../bundle/host-root -name "orchestrator" -type f | head -n 1)
+          echo "=== Generating orchestrator SHA256 ==="
+
+          ORCH_BIN=$(sudo find ../../bundle/host-root \
+            -name "orchestrator" -type f | head -n 1)
+
           if [ -n "$ORCH_BIN" ]; then
-            sha256sum "$ORCH_BIN" | awk '{print $1}' | sudo tee "${ORCH_BIN}.sha256" > /dev/null
+            sha256sum "$ORCH_BIN" \
+              | awk '{print $1}' \
+              | sudo tee "${ORCH_BIN}.sha256" > /dev/null
+
             echo "Generated ${ORCH_BIN}.sha256"
+          else
+            echo "Warning: orchestrator binary not found."
           fi
 
-          sudo tar -czf ../../bundle/fc-host-files.tar.gz -C ../../bundle/host-root .
-          sudo chown "$(id -u):$(id -g)" ../../bundle/fc-host-files.tar.gz
+          echo "=== Packing host artifacts ==="
+
+          sudo tar -czf ../../bundle/fc-host-files.tar.gz \
+            -C ../../bundle/host-root .
+
+          sudo chown "$(id -u):$(id -g)" \
+            ../../bundle/fc-host-files.tar.gz
+
           ls -lh ../../bundle/fc-host-files.tar.gz
+
           sudo rm -rf ../../bundle/host-root
 
+      # 7. Download E2B Python SDK offline wheels
       - name: Download E2B Python SDK offline wheels
         run: |
-          pip download e2b==2.46.0 -d bundle/wheels
+          python -m pip download e2b==2.46.0 -d bundle/wheels
 
+          echo "=== Downloaded Python wheels ==="
+          ls -lh bundle/wheels/
+
+      # 8. Pack final archive and generate checksums
       - name: Pack final archive and generate checksums
         run: |
           ARCHIVE_NAME="e2b-embed-offline-${{ steps.meta.outputs.tag_name }}.tar"
+
+          echo "=== Packing final offline bundle ==="
+
           tar -cf "${ARCHIVE_NAME}" -C bundle .
+
+          echo "=== Generating SHA256 checksums ==="
+
           sha256sum "${ARCHIVE_NAME}" > SHA256SUMS.txt
+
           ls -lh "${ARCHIVE_NAME}" SHA256SUMS.txt
 
+      # 9. Publish GitHub Release
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
         with:
@@ -122,19 +214,34 @@ jobs:
           body: |
             Full offline deployment bundle for **E2B Embed** (`e2b-dev/runtime`).
 
+            ### Build Information
+
+            - Upstream Repository: e2b-dev/runtime
+            - Upstream Branch: main
+            - Upstream Commit: ${{ steps.meta.outputs.upstream_sha }}
+            - Build Date: ${{ github.run_started_at }}
+            - GitHub Run: #${{ github.run_number }}
+
             ### Included Contents
+
             - `compose.yaml` & `.env` (upstream default configuration)
-            - `e2b-images.tar.gz` (all 13 prebuilt Docker images + `ubuntu:22.04`)
+            - `e2b-images.tar.gz` (all Docker images + `ubuntu:22.04`)
             - `fc-host-files.tar.gz` (Firecracker binary, Linux kernel, `envd`, `busybox`, and `orchestrator` with `.sha256`)
             - `wheels/` (offline Python `e2b` SDK wheels)
             - `install.sh` & `VERSION.txt`
 
             ### Quick Start
+
             ```bash
-            mkdir -p ~/e2b && tar -xf e2b-embed-offline-*.tar -C ~/e2b
-            cd ~/e2b && ./install.sh
+            mkdir -p ~/e2b
+            tar -xf e2b-embed-offline-*.tar -C ~/e2b
+
+            cd ~/e2b
+            ./install.sh
+
             docker compose up -d --wait
             ```
+
           files: |
             e2b-embed-offline-*.tar
             SHA256SUMS.txt
