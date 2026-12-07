@@ -1,6 +1,10 @@
-name: Pack Full E2B Offline Bundle
+name: Build & Release E2B Offline Bundle
+
 on:
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   pack:
@@ -14,37 +18,116 @@ jobs:
           sparse-checkout: |
             embed/compose
 
+      - name: Prepare bundle directory & metadata
+        id: meta
+        run: |
+          mkdir -p bundle/wheels bundle/host-root
+          cp embed/compose/compose.yaml bundle/
+          cp embed/compose/.env bundle/
+
+          UPSTREAM_SHA=$(git -C embed/compose rev-parse --short HEAD 2>/dev/null || echo "main")
+          BUILD_DATE=$(date -u +"%Y%m%d")
+          TAG_NAME="v${BUILD_DATE}-${UPSTREAM_SHA}"
+          echo "tag_name=${TAG_NAME}" >> "$GITHUB_OUTPUT"
+
+          cat <<EOF > bundle/VERSION.txt
+          E2B Embed Offline Bundle
+          Build Date (UTC): $(date -u +"%Y-%m-%d %H:%M:%S")
+          Upstream Repository: e2b-dev/runtime (main)
+          Upstream Commit: ${UPSTREAM_SHA}
+          EOF
+
+      - name: Generate universal Linux install script
+        run: |
+          cat <<'EOF' > bundle/install.sh
+          #!/usr/bin/env bash
+          set -euo pipefail
+
+          echo "=== 1. Checking host prerequisites ==="
+          for cmd in docker iptables rsync ip mkfs.ext4; do
+            if ! command -v "$cmd" >/dev/null 2>&1; then
+              echo "Error: Missing required command '$cmd'. Please install it first."
+              exit 1
+            fi
+          done
+
+          if [ ! -e /dev/kvm ] || [ ! -e /dev/net/tun ]; then
+            echo "Warning: /dev/kvm or /dev/net/tun not found. Firecracker microVMs require KVM and TUN support."
+          fi
+
+          echo "=== 2. Loading Docker images ==="
+          docker load -i e2b-images.tar.gz
+
+          echo "=== 3. Extracting Firecracker & Kernel artifacts to / ==="
+          sudo tar -xzf fc-host-files.tar.gz -C /
+
+          echo "=== Done! ==="
+          echo "Next step: Run 'docker compose up -d --wait' in this directory to start E2B."
+          EOF
+          chmod +x bundle/install.sh
+
       - name: Pull and save all docker images
         run: |
           cd embed/compose
           docker compose pull
           docker pull ubuntu:22.04
-          docker save $(docker compose config --images) ubuntu:22.04 | gzip > e2b-images.tar.gz
-          ls -lh e2b-images.tar.gz
+          docker save $(docker compose config --images) ubuntu:22.04 | gzip > ../../bundle/e2b-images.tar.gz
+          ls -lh ../../bundle/e2b-images.tar.gz
 
-      - name: Fetch and pack Firecracker & Kernel artifacts
+      - name: Fetch Firecracker, Kernel & generate orchestrator.sha256
         run: |
           cd embed/compose
-          # 剥离 .env 中的行尾注释与多余空格生成干净的环境变量文件
           sed -E 's/[[:space:]]+#.*$//' .env | grep -v '^[[:space:]]*$' | grep -v '^#' > .env.clean
           set -a && source .env.clean && set +a
-          mkdir -p host-root
           docker run --rm \
             --env-file .env.clean \
             -e HOST_ROOT=/host \
-            -v "$(pwd)/host-root:/host" \
+            -v "$(realpath ../../bundle/host-root):/host" \
             "$E2B_TOOLS_IMAGE" \
             /bin/bash /opt/e2b/scripts/fetch-artifacts.sh
-          tar -czf fc-host-files.tar.gz -C host-root .
-          ls -lh fc-host-files.tar.gz
 
-      - name: Upload Full Offline Bundle
-        uses: actions/upload-artifact@v4
+          ORCH_BIN=$(find ../../bundle/host-root -name "orchestrator" -type f | head -n 1)
+          if [ -n "$ORCH_BIN" ]; then
+            sha256sum "$ORCH_BIN" | awk '{print $1}' > "${ORCH_BIN}.sha256"
+            echo "Generated ${ORCH_BIN}.sha256"
+          fi
+
+          tar -czf ../../bundle/fc-host-files.tar.gz -C ../../bundle/host-root .
+          ls -lh ../../bundle/fc-host-files.tar.gz
+          rm -rf ../../bundle/host-root
+
+      - name: Download E2B Python SDK offline wheels
+        run: |
+          pip download e2b==2.46.0 -d bundle/wheels
+
+      - name: Pack final archive and generate checksums
+        run: |
+          ARCHIVE_NAME="e2b-embed-offline-${{ steps.meta.outputs.tag_name }}.tar"
+          tar -cf "${ARCHIVE_NAME}" -C bundle .
+          sha256sum "${ARCHIVE_NAME}" > SHA256SUMS.txt
+          ls -lh "${ARCHIVE_NAME}" SHA256SUMS.txt
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
         with:
-          name: e2b-full-offline-bundle
-          path: |
-            embed/compose/compose.yaml
-            embed/compose/.env
-            embed/compose/e2b-images.tar.gz
-            embed/compose/fc-host-files.tar.gz
-          retention-days: 1
+          tag_name: ${{ steps.meta.outputs.tag_name }}
+          name: "E2B Embed Offline Bundle (${{ steps.meta.outputs.tag_name }})"
+          body: |
+            Full offline deployment bundle for **E2B Embed** (`e2b-dev/runtime`).
+
+            ### Included Contents
+            - `compose.yaml` & `.env` (upstream default configuration)
+            - `e2b-images.tar.gz` (all 13 prebuilt Docker images + `ubuntu:22.04`)
+            - `fc-host-files.tar.gz` (Firecracker binary, Linux kernel, `envd`, `busybox`, and `orchestrator` with `.sha256`)
+            - `wheels/` (offline Python `e2b` SDK wheels)
+            - `install.sh` & `VERSION.txt`
+
+            ### Quick Start
+            ```bash
+            mkdir -p ~/e2b && tar -xf e2b-embed-offline-*.tar -C ~/e2b
+            cd ~/e2b && ./install.sh
+            docker compose up -d --wait
+            ```
+          files: |
+            e2b-embed-offline-*.tar
+            SHA256SUMS.txt
