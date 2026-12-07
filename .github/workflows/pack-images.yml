@@ -86,15 +86,16 @@ jobs:
             "$E2B_TOOLS_IMAGE" \
             /bin/bash /opt/e2b/scripts/fetch-artifacts.sh
 
-          ORCH_BIN=$(find ../../bundle/host-root -name "orchestrator" -type f | head -n 1)
+          ORCH_BIN=$(sudo find ../../bundle/host-root -name "orchestrator" -type f | head -n 1)
           if [ -n "$ORCH_BIN" ]; then
-            sha256sum "$ORCH_BIN" | awk '{print $1}' > "${ORCH_BIN}.sha256"
+            sha256sum "$ORCH_BIN" | awk '{print $1}' | sudo tee "${ORCH_BIN}.sha256" > /dev/null
             echo "Generated ${ORCH_BIN}.sha256"
           fi
 
-          tar -czf ../../bundle/fc-host-files.tar.gz -C ../../bundle/host-root .
+          sudo tar -czf ../../bundle/fc-host-files.tar.gz -C ../../bundle/host-root .
+          sudo chown "$(id -u):$(id -g)" ../../bundle/fc-host-files.tar.gz
           ls -lh ../../bundle/fc-host-files.tar.gz
-          rm -rf ../../bundle/host-root
+          sudo rm -rf ../../bundle/host-root
 
       - name: Download E2B Python SDK offline wheels
         run: |
