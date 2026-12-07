@@ -1,6 +1,28 @@
 
 # E2B Offline Pack
 
+## 🇨🇳 中文说明
+
+本项目基于官方开源 [E2B Embed](https://github.com/e2b-dev/runtime)，提供预先构建的离线部署包。
+
+如果你在国内或其他网络受限环境中，遇到以下问题：
+
+- 无法正常拉取 E2B 所需 Docker 镜像。
+- 无法下载 Firecracker 二进制文件。
+- 无法下载 Linux Kernel 和相关运行组件。
+- 手动部署 E2B Embed 需要下载大量依赖。
+
+可以直接从本项目的 GitHub Releases 下载完整离线部署包。
+
+**使用方式：**
+
+1. 下载 [最新离线部署包](https://github.com/lukelee34/e2b-offline-pack/releases/latest)。
+2. 将 `.tar` 文件传输到 Linux x86_64 服务器。
+3. 解压并运行 `./install.sh`。
+4. 执行 `docker compose up -d --wait`。
+
+本项目每周自动同步上游 E2B Runtime 并构建新的离线包。
+
 **Pre-built offline deployment bundles for [E2B Embed](https://github.com/e2b-dev/runtime).**
 
 Having trouble downloading E2B Docker images, Firecracker binaries, or kernel artifacts due to network restrictions?
@@ -148,28 +170,6 @@ It is not affiliated with, endorsed by, or maintained by E2B.
 ### How can I get the latest version?
 
 Visit [Releases](https://github.com/lukelee34/e2b-offline-pack/releases/latest) to download the newest available bundle.
-
-## 🇨🇳 中文说明
-
-本项目基于官方开源 [E2B Embed](https://github.com/e2b-dev/runtime)，提供预先构建的离线部署包。
-
-如果你在国内或其他网络受限环境中，遇到以下问题：
-
-- 无法正常拉取 E2B 所需 Docker 镜像。
-- 无法下载 Firecracker 二进制文件。
-- 无法下载 Linux Kernel 和相关运行组件。
-- 手动部署 E2B Embed 需要下载大量依赖。
-
-可以直接从本项目的 GitHub Releases 下载完整离线部署包。
-
-**使用方式：**
-
-1. 下载 [最新离线部署包](https://github.com/lukelee34/e2b-offline-pack/releases/latest)。
-2. 将 `.tar` 文件传输到 Linux x86_64 服务器。
-3. 解压并运行 `./install.sh`。
-4. 执行 `docker compose up -d --wait`。
-
-本项目每周自动同步上游 E2B Runtime 并构建新的离线包。
 
 ## ⭐ Support
 
