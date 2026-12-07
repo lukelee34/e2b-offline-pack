@@ -1,6 +1,12 @@
 name: Build & Release E2B Offline Bundle
 
 on:
+  # 每周日凌晨 03:17（北京时间）自动执行
+  schedule:
+    - cron: '17 3 * * 0'
+      timezone: 'Asia/Shanghai'
+
+  # 保留手动执行
   workflow_dispatch:
 
 permissions:
