@@ -13,11 +13,9 @@
 
 ## 🚀 快速开始
 
-1. **解压与安装**：
+**解压与安装**：
    ```bash
    mkdir -p ~/e2b && tar -xf e2b-embed-offline-*.tar -C ~/e2b
    cd ~/e2b && ./install.sh
    docker compose up -d --wait
    ```
-2. **安装 SDK 并连接**：
-   离线安装 Python SDK 并将环境变量指向本地沙箱集群即可使用。完整部署细节与组件说明请参考 [GitHub](https://github.com)。
